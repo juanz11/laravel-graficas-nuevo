@@ -12,6 +12,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Chart.js CDN -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
     <script>
         tailwind.config = {
             theme: {
@@ -345,7 +346,7 @@
                         <p class="text-xs text-gray-400 mt-0.5">
                             Enero a Diciembre — {{ collect($yearComparison['years'])->pluck('year')->implode(' vs ') }}
                             @if ($yearComparison['product'])
-                                · Producto: <span class="text-purple-300 font-semibold">{{ $yearComparison['product'] }}</span>
+                                · Producto: <span class="text-purple-300 font-semibold">{{ $yearComparison['product_label'] ?? $yearComparison['product'] }}</span>
                             @endif
                         </p>
                     </div>
@@ -386,8 +387,16 @@
                                 @endif
                             @endforeach
                         </select>
-                        <input type="text" name="compare_product" value="{{ request('compare_product', '') }}" placeholder="Producto..."
-                            class="w-40 bg-white/5 border border-white/15 hover:border-white/20 rounded-xl px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500/40 transition-all">
+                        <select name="compare_product" onchange="this.form.submit()"
+                            style="background-color: #0c0a18; color: #fff;"
+                            class="max-w-[220px] bg-white/5 border border-white/15 hover:border-white/20 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/40 cursor-pointer transition-all">
+                            <option value="" style="background-color: #0c0a18; color: #fff;">Todos los productos</option>
+                            @foreach ($productsList as $prod)
+                                <option value="{{ $prod->product_code }}" {{ request('compare_product', '') === $prod->product_code ? 'selected' : '' }} style="background-color: #0c0a18; color: #fff;">
+                                    {{ \Illuminate\Support\Str::limit($prod->product_description, 40) }}
+                                </option>
+                            @endforeach
+                        </select>
                         <button type="submit" class="px-3 py-2 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-xl transition-all">Aplicar</button>
                         @if (request('compare_product'))
                             <a href="{{ route('dashboard', array_merge(request()->except('compare_product'), [])) }}" class="text-xs text-gray-400 hover:text-white underline">Quitar producto</a>
@@ -1263,9 +1272,29 @@
                                 }
                             }
                         }
+                    },
+                    datalabels: {
+                        color: '#fff',
+                        font: { weight: 'bold', size: 11 },
+                        textShadowBlur: 6,
+                        textShadowColor: 'rgba(0, 0, 0, 0.6)',
+                        textAlign: 'center',
+                        display: function(context) {
+                            const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                            return total > 0 && (context.dataset.data[context.dataIndex] / total) >= 0.04;
+                        },
+                        formatter: function(value, context) {
+                            const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                            const pct = ((value / total) * 100).toFixed(1) + '%';
+                            const label = viewType === 'units'
+                                ? value.toLocaleString('es-VE', {maximumFractionDigits: 0}) + ' uds'
+                                : '$ ' + value.toLocaleString('es-VE', {maximumFractionDigits: 0});
+                            return [label, pct];
+                        }
                     }
                 }
-            }
+            },
+            plugins: [ChartDataLabels]
         });
 
         // 3. Top Products Bar Chart

@@ -244,6 +244,15 @@ class SaleController extends Controller
         // Producto propio de la comparación; si no se indica, hereda el filtro global
         $compareProduct = trim((string) $request->input('compare_product', '')) ?: $selectedProduct;
 
+        // Si es el código exacto de un producto, mostrar su descripción en la vista
+        $compareProductLabel = $compareProduct;
+        if ($compareProduct) {
+            $desc = Sale::where('product_code', $compareProduct)->value('product_description');
+            if ($desc) {
+                $compareProductLabel = $desc;
+            }
+        }
+
         $yearComparison = null;
         if ($yearA && $yearB) {
             $compareYears = array_values(array_filter([$yearA, $yearB, $yearC]));
@@ -304,6 +313,7 @@ class SaleController extends Controller
                 'year_b' => $yearB,
                 'year_c' => $yearC,
                 'product' => $compareProduct,
+                'product_label' => $compareProductLabel,
                 'years' => $series,
                 'a' => ['units' => $series[0]['units'], 'sales' => $series[0]['sales']],
                 'b' => ['units' => $series[1]['units'], 'sales' => $series[1]['sales']],
@@ -367,6 +377,10 @@ class SaleController extends Controller
             'yearComparison' => $yearComparison,
             'clientsList' => $clientsList,
             'classesList' => $classesList,
+            'productsList' => Sale::select('product_code', 'product_description')
+                ->distinct()
+                ->orderBy('product_description')
+                ->get(),
             'summary' => $summary,
             'hasData' => $sales->isNotEmpty(),
         ]);
