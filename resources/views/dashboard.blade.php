@@ -126,6 +126,8 @@
                 <!-- Filters Form -->
                 <form id="filter-form" action="{{ route('dashboard') }}" method="GET" class="w-full sm:w-auto">
                     <input type="hidden" name="compare_year" value="{{ $yearComparison['year_b'] ?? '' }}">
+                    <input type="hidden" name="compare_year_c" value="{{ $yearComparison['year_c'] ?? '' }}">
+                    <input type="hidden" name="compare_product" value="{{ request('compare_product', '') }}">
                     <div class="flex flex-col sm:flex-row gap-3">
                         <!-- Units/Sales Toggle -->
                         <div class="relative">
@@ -340,9 +342,14 @@
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                     <div>
                         <h3 class="text-lg font-bold text-white">Comparación Anual</h3>
-                        <p class="text-xs text-gray-400 mt-0.5">Enero a Diciembre — {{ $yearComparison['year_a'] }} vs {{ $yearComparison['year_b'] }}</p>
+                        <p class="text-xs text-gray-400 mt-0.5">
+                            Enero a Diciembre — {{ collect($yearComparison['years'])->pluck('year')->implode(' vs ') }}
+                            @if ($yearComparison['product'])
+                                · Producto: <span class="text-purple-300 font-semibold">{{ $yearComparison['product'] }}</span>
+                            @endif
+                        </p>
                     </div>
-                    <form method="GET" action="{{ route('dashboard') }}" class="flex items-center gap-2">
+                    <form method="GET" action="{{ route('dashboard') }}" class="flex flex-wrap items-center gap-2">
                         <input type="hidden" name="filter_month" value="{{ $filterMonth ?? '' }}">
                         <input type="hidden" name="filter_year" value="{{ $filterYear ?? '' }}">
                         <input type="hidden" name="view_type" value="{{ $viewType }}">
@@ -368,32 +375,58 @@
                                 <option value="{{ $yearComparison['year_b'] }}" selected style="background-color: #0c0a18; color: #fff;">{{ $yearComparison['year_b'] }}</option>
                             @endif
                         </select>
+                        <label for="compare-year-c" class="text-xs text-gray-400 font-semibold">y:</label>
+                        <select id="compare-year-c" name="compare_year_c" onchange="this.form.submit()"
+                            style="background-color: #0c0a18; color: #fff;"
+                            class="bg-white/5 border border-white/15 hover:border-white/20 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/40 cursor-pointer transition-all">
+                            <option value="" style="background-color: #0c0a18; color: #fff;">— Ninguno —</option>
+                            @foreach ($availableYears as $y)
+                                @if ($y !== $yearComparison['year_a'] && $y !== $yearComparison['year_b'])
+                                    <option value="{{ $y }}" {{ $y === $yearComparison['year_c'] ? 'selected' : '' }} style="background-color: #0c0a18; color: #fff;">{{ $y }}</option>
+                                @endif
+                            @endforeach
+                        </select>
+                        <input type="text" name="compare_product" value="{{ request('compare_product', '') }}" placeholder="Producto..."
+                            class="w-40 bg-white/5 border border-white/15 hover:border-white/20 rounded-xl px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500/40 transition-all">
+                        <button type="submit" class="px-3 py-2 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-xl transition-all">Aplicar</button>
+                        @if (request('compare_product'))
+                            <a href="{{ route('dashboard', array_merge(request()->except('compare_product'), [])) }}" class="text-xs text-gray-400 hover:text-white underline">Quitar producto</a>
+                        @endif
                     </form>
                 </div>
 
+                @php $cmpYears = $yearComparison['years']; $cmpBase = $cmpYears[0]; @endphp
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
                     <div class="bg-white/[0.03] border border-white/5 rounded-xl p-4">
-                        <span class="text-[10px] text-gray-400 uppercase tracking-wider font-semibold block mb-1">Unidades del año</span>
-                        <div class="flex items-baseline gap-2 flex-wrap">
-                            <span class="text-lg font-extrabold text-white">{{ number_format($yearComparison['totals']['a_units'], 0, ',', '.') }}</span>
-                            <span class="text-xs text-gray-500">vs {{ number_format($yearComparison['totals']['b_units'], 0, ',', '.') }} en {{ $yearComparison['year_b'] }}</span>
-                            @if ($yearComparison['totals']['delta_units'] !== null)
-                                <span class="text-xs font-bold {{ $yearComparison['totals']['delta_units'] >= 0 ? 'text-emerald-400' : 'text-red-400' }}">
-                                    {{ $yearComparison['totals']['delta_units'] >= 0 ? '+' : '' }}{{ number_format($yearComparison['totals']['delta_units'], 1, ',', '.') }}%
-                                </span>
-                            @endif
+                        <span class="text-[10px] text-gray-400 uppercase tracking-wider font-semibold block mb-1">Unidades del año {{ $cmpBase['year'] }}</span>
+                        <span class="text-lg font-extrabold text-white block">{{ number_format($cmpBase['total_units'], 0, ',', '.') }}</span>
+                        <div class="mt-1.5 space-y-0.5">
+                            @foreach (array_slice($cmpYears, 1) as $cy)
+                                <div class="flex items-baseline gap-2 flex-wrap text-xs">
+                                    <span class="text-gray-500">vs {{ number_format($cy['total_units'], 0, ',', '.') }} en {{ $cy['year'] }}</span>
+                                    @if ($cy['delta_units'] !== null)
+                                        <span class="font-bold {{ $cy['delta_units'] >= 0 ? 'text-emerald-400' : 'text-red-400' }}">
+                                            {{ $cy['delta_units'] >= 0 ? '+' : '' }}{{ number_format($cy['delta_units'], 1, ',', '.') }}%
+                                        </span>
+                                    @endif
+                                </div>
+                            @endforeach
                         </div>
                     </div>
                     <div class="bg-white/[0.03] border border-white/5 rounded-xl p-4">
-                        <span class="text-[10px] text-gray-400 uppercase tracking-wider font-semibold block mb-1">Ventas del año ($)</span>
-                        <div class="flex items-baseline gap-2 flex-wrap">
-                            <span class="text-lg font-extrabold text-white">$ {{ number_format($yearComparison['totals']['a_sales'], 2, ',', '.') }}</span>
-                            <span class="text-xs text-gray-500">vs $ {{ number_format($yearComparison['totals']['b_sales'], 2, ',', '.') }} en {{ $yearComparison['year_b'] }}</span>
-                            @if ($yearComparison['totals']['delta_sales'] !== null)
-                                <span class="text-xs font-bold {{ $yearComparison['totals']['delta_sales'] >= 0 ? 'text-emerald-400' : 'text-red-400' }}">
-                                    {{ $yearComparison['totals']['delta_sales'] >= 0 ? '+' : '' }}{{ number_format($yearComparison['totals']['delta_sales'], 1, ',', '.') }}%
-                                </span>
-                            @endif
+                        <span class="text-[10px] text-gray-400 uppercase tracking-wider font-semibold block mb-1">Ventas del año {{ $cmpBase['year'] }} ($)</span>
+                        <span class="text-lg font-extrabold text-white block">$ {{ number_format($cmpBase['total_sales'], 2, ',', '.') }}</span>
+                        <div class="mt-1.5 space-y-0.5">
+                            @foreach (array_slice($cmpYears, 1) as $cy)
+                                <div class="flex items-baseline gap-2 flex-wrap text-xs">
+                                    <span class="text-gray-500">vs $ {{ number_format($cy['total_sales'], 2, ',', '.') }} en {{ $cy['year'] }}</span>
+                                    @if ($cy['delta_sales'] !== null)
+                                        <span class="font-bold {{ $cy['delta_sales'] >= 0 ? 'text-emerald-400' : 'text-red-400' }}">
+                                            {{ $cy['delta_sales'] >= 0 ? '+' : '' }}{{ number_format($cy['delta_sales'], 1, ',', '.') }}%
+                                        </span>
+                                    @endif
+                                </div>
+                            @endforeach
                         </div>
                     </div>
                 </div>
@@ -1117,35 +1150,22 @@
         if (yearCmp) {
             const cmpLabels = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
             const cmpCtx = document.getElementById('yearCompareChart').getContext('2d');
+            const cmpStyles = [
+                { borderColor: '#a855f7', backgroundColor: '#a855f7', borderWidth: 3, pointBackgroundColor: '#6366f1' },
+                { borderColor: '#06b6d4', backgroundColor: '#06b6d4', borderWidth: 2, borderDash: [6, 4], pointRadius: 3 },
+                { borderColor: '#f59e0b', backgroundColor: '#f59e0b', borderWidth: 2, borderDash: [2, 3], pointRadius: 3 }
+            ];
             new Chart(cmpCtx, {
                 type: 'line',
                 data: {
                     labels: cmpLabels,
-                    datasets: [
-                        {
-                            label: String(yearCmp.year_a),
-                            data: viewType === 'units' ? yearCmp.a.units : yearCmp.a.sales,
-                            borderColor: '#a855f7',
-                            backgroundColor: '#a855f7',
-                            borderWidth: 3,
-                            pointBackgroundColor: '#6366f1',
-                            pointBorderColor: '#fff',
-                            pointHoverRadius: 6,
-                            tension: 0.35
-                        },
-                        {
-                            label: String(yearCmp.year_b),
-                            data: viewType === 'units' ? yearCmp.b.units : yearCmp.b.sales,
-                            borderColor: '#06b6d4',
-                            backgroundColor: '#06b6d4',
-                            borderWidth: 2,
-                            borderDash: [6, 4],
-                            pointRadius: 3,
-                            pointBorderColor: '#fff',
-                            pointHoverRadius: 6,
-                            tension: 0.35
-                        }
-                    ]
+                    datasets: yearCmp.years.map((y, i) => Object.assign({
+                        label: String(y.year),
+                        data: viewType === 'units' ? y.units : y.sales,
+                        pointBorderColor: '#fff',
+                        pointHoverRadius: 6,
+                        tension: 0.35
+                    }, cmpStyles[i] || cmpStyles[cmpStyles.length - 1]))
                 },
                 options: {
                     responsive: true,

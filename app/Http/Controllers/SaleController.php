@@ -235,14 +235,26 @@ class SaleController extends Controller
             ? $compareYearInput
             : ($yearA ? $yearA - 1 : null);
 
+        // Tercer año opcional (debe ser distinto a los otros dos)
+        $compareYearCInput = (int) $request->input('compare_year_c');
+        $yearC = ($compareYearCInput && $compareYearCInput !== $yearA && $compareYearCInput !== $yearB)
+            ? $compareYearCInput
+            : null;
+
+        // Producto propio de la comparación; si no se indica, hereda el filtro global
+        $compareProduct = trim((string) $request->input('compare_product', '')) ?: $selectedProduct;
+
         $yearComparison = null;
         if ($yearA && $yearB) {
+            $compareYears = array_values(array_filter([$yearA, $yearB, $yearC]));
+            $placeholders = implode(', ', array_fill(0, count($compareYears), '?'));
+
             $yearQuery = Sale::select(
                 DB::raw("$yearExpr as y"),
                 DB::raw("$monthNumExpr as m"),
                 DB::raw('SUM(' . Sale::signedAmountSql('total_sales') . ' / COALESCE(NULLIF(exchange_rate, 0), 1)) as total_sales'),
                 DB::raw('SUM(' . Sale::unitsExcludingDiscountsSql() . ') as total_qty')
-            )->whereRaw("$yearExpr IN (?, ?)", [$yearA, $yearB]);
+            )->whereRaw("$yearExpr IN ($placeholders)", $compareYears);
 
             // Respeta los filtros de cliente, clase y producto
             if ($selectedClient) {
@@ -251,10 +263,10 @@ class SaleController extends Controller
             if ($selectedClass) {
                 $yearQuery->where('client_class', $selectedClass);
             }
-            if ($selectedProduct) {
-                $yearQuery->where(function ($q) use ($selectedProduct) {
-                    $q->where('product_code', 'like', '%' . $selectedProduct . '%')
-                      ->orWhere('product_description', 'like', '%' . $selectedProduct . '%');
+            if ($compareProduct) {
+                $yearQuery->where(function ($q) use ($compareProduct) {
+                    $q->where('product_code', 'like', '%' . $compareProduct . '%')
+                      ->orWhere('product_description', 'like', '%' . $compareProduct . '%');
                 });
             }
 
@@ -262,32 +274,46 @@ class SaleController extends Controller
                 ->keyBy(fn($r) => (int) $r->y . '-' . (int) $r->m);
 
             $series = [];
-            foreach (['a' => $yearA, 'b' => $yearB] as $key => $y) {
-                $series[$key] = ['units' => [], 'sales' => []];
+            foreach ($compareYears as $y) {
+                $unitsByMonth = [];
+                $salesByMonth = [];
                 for ($m = 1; $m <= 12; $m++) {
                     $row = $byMonth->get("$y-$m");
-                    $series[$key]['units'][] = (float) ($row->total_qty ?? 0);
-                    $series[$key]['sales'][] = round((float) ($row->total_sales ?? 0), 2);
+                    $unitsByMonth[] = (float) ($row->total_qty ?? 0);
+                    $salesByMonth[] = round((float) ($row->total_sales ?? 0), 2);
                 }
+                $series[] = [
+                    'year' => $y,
+                    'units' => $unitsByMonth,
+                    'sales' => $salesByMonth,
+                    'total_units' => array_sum($unitsByMonth),
+                    'total_sales' => array_sum($salesByMonth),
+                ];
             }
 
-            $totAUnits = array_sum($series['a']['units']);
-            $totBUnits = array_sum($series['b']['units']);
-            $totASales = array_sum($series['a']['sales']);
-            $totBSales = array_sum($series['b']['sales']);
+            // Deltas de cada año respecto al año principal (A)
+            $base = $series[0];
+            foreach ($series as $i => &$s) {
+                $s['delta_units'] = $i > 0 && $s['total_units'] != 0 ? (($base['total_units'] - $s['total_units']) / $s['total_units']) * 100 : null;
+                $s['delta_sales'] = $i > 0 && $s['total_sales'] != 0 ? (($base['total_sales'] - $s['total_sales']) / $s['total_sales']) * 100 : null;
+            }
+            unset($s);
 
             $yearComparison = [
                 'year_a' => $yearA,
                 'year_b' => $yearB,
-                'a' => $series['a'],
-                'b' => $series['b'],
+                'year_c' => $yearC,
+                'product' => $compareProduct,
+                'years' => $series,
+                'a' => ['units' => $series[0]['units'], 'sales' => $series[0]['sales']],
+                'b' => ['units' => $series[1]['units'], 'sales' => $series[1]['sales']],
                 'totals' => [
-                    'a_units' => $totAUnits,
-                    'b_units' => $totBUnits,
-                    'a_sales' => $totASales,
-                    'b_sales' => $totBSales,
-                    'delta_units' => $totBUnits != 0 ? (($totAUnits - $totBUnits) / $totBUnits) * 100 : null,
-                    'delta_sales' => $totBSales != 0 ? (($totASales - $totBSales) / $totBSales) * 100 : null,
+                    'a_units' => $series[0]['total_units'],
+                    'b_units' => $series[1]['total_units'],
+                    'a_sales' => $series[0]['total_sales'],
+                    'b_sales' => $series[1]['total_sales'],
+                    'delta_units' => $series[1]['delta_units'],
+                    'delta_sales' => $series[1]['delta_sales'],
                 ],
             ];
         }
