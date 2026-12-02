@@ -1972,6 +1972,19 @@ class SaleController extends Controller
             return $query;
         };
 
+        // Columna de ordenamiento (por defecto: ventas USD desc)
+        $sortMap = [
+            'name' => 'product_description',
+            'code' => 'product_code',
+            'qty' => 'total_qty',
+            'sales' => 'total_sales_usd',
+            'clients' => 'clients_count',
+            'last_date' => 'last_date',
+        ];
+        $sort = $request->input('sort', 'sales');
+        $sort = array_key_exists($sort, $sortMap) ? $sort : 'sales';
+        $direction = strtolower($request->input('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
+
         $products = $baseQuery()
             ->select(
                 'product_code',
@@ -1982,7 +1995,8 @@ class SaleController extends Controller
                 DB::raw('MAX(report_date) as last_date')
             )
             ->groupBy('product_code', 'product_description')
-            ->orderBy('total_sales_usd', 'desc')
+            ->orderBy($sortMap[$sort], $direction)
+            ->orderBy('product_description')
             ->paginate(50)
             ->withQueryString();
 
@@ -2011,6 +2025,8 @@ class SaleController extends Controller
             'months' => $months,
             'selectedMonthVal' => $request->input('month'),
             'search' => $request->input('search'),
+            'sort' => $sort,
+            'direction' => $direction,
         ]);
     }
 

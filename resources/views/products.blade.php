@@ -117,15 +117,26 @@
 
         <!-- Products Table -->
         <div class="glass-card rounded-2xl overflow-hidden">
+            @php
+                $sortLink = function (string $key, string $label, string $align = 'left') use ($sort, $direction) {
+                    $nextDir = ($sort === $key && $direction === 'asc') ? 'desc' : 'asc';
+                    $url = route('products.index', array_merge(request()->query(), ['sort' => $key, 'direction' => $nextDir]));
+                    $arrow = $sort === $key ? ($direction === 'asc' ? '↑' : '↓') : '';
+                    $active = $sort === $key ? 'text-purple-300' : 'text-purple-400 hover:text-purple-300';
+                    return '<a href="' . $url . '" class="' . $active . ' inline-flex items-center gap-1 transition-colors">'
+                        . $label . ' <span class="text-[11px]">' . $arrow . '</span></a>';
+                };
+            @endphp
             <div class="overflow-x-auto">
                 <table class="w-full text-left border-collapse">
                     <thead>
                         <tr class="bg-white/[0.02] text-[10px] font-bold uppercase tracking-wider text-purple-400 border-b border-white/5">
-                            <th class="px-6 py-4">Producto</th>
-                            <th class="px-6 py-4 text-right">Unidades</th>
-                            <th class="px-6 py-4 text-right">Ventas (USD)</th>
-                            <th class="px-6 py-4 text-right">Clientes</th>
-                            <th class="px-6 py-4 text-center">Último mes</th>
+                            <th class="px-6 py-4">{!! $sortLink('name', 'Producto') !!}</th>
+                            <th class="px-6 py-4">{!! $sortLink('code', 'Código') !!}</th>
+                            <th class="px-6 py-4 text-right">{!! $sortLink('qty', 'Unidades') !!}</th>
+                            <th class="px-6 py-4 text-right">{!! $sortLink('sales', 'Ventas (USD)') !!}</th>
+                            <th class="px-6 py-4 text-right">{!! $sortLink('clients', 'Clientes') !!}</th>
+                            <th class="px-6 py-4 text-center">{!! $sortLink('last_date', 'Último mes') !!}</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-white/5 text-xs text-gray-300">
@@ -133,7 +144,9 @@
                             <tr class="hover:bg-white/[0.01] transition-all">
                                 <td class="px-6 py-3.5">
                                     <span class="block text-white font-medium">{{ $product->product_description ?: 'Sin descripción' }}</span>
-                                    <span class="block text-[10px] text-gray-500 font-mono">{{ $product->product_code }}</span>
+                                </td>
+                                <td class="px-6 py-3.5 font-mono text-[11px] text-gray-400 whitespace-nowrap">
+                                    {{ $product->product_code }}
                                 </td>
                                 <td class="px-6 py-3.5 text-right font-semibold text-white whitespace-nowrap">
                                     {{ number_format($product->total_qty, 0, ',', '.') }}
@@ -150,7 +163,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="5" class="px-6 py-8 text-center text-gray-500">
+                                <td colspan="6" class="px-6 py-8 text-center text-gray-500">
                                     No se encontraron productos para los filtros aplicados.
                                 </td>
                             </tr>
