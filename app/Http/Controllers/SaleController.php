@@ -1946,6 +1946,75 @@ class SaleController extends Controller
     }
 
     /**
+     * Product catalog: unique products from sales, excluding discount
+     * rows entirely (keywords, negative quantities/amounts).
+     */
+    public function productsIndex(Request $request)
+    {
+        $discountConditions = Sale::discountConditionsSql();
+
+        $baseQuery = function () use ($request, $discountConditions) {
+            $query = Sale::query()->whereRaw('NOT ' . $discountConditions);
+
+            $selectedMonthVal = $request->input('month');
+            if ($selectedMonthVal) {
+                $query->whereDate('report_date', $selectedMonthVal);
+            }
+
+            $search = $request->input('search');
+            if ($search) {
+                $query->where(function ($q) use ($search) {
+                    $q->where('product_code', 'like', '%' . $search . '%')
+                      ->orWhere('product_description', 'like', '%' . $search . '%');
+                });
+            }
+
+            return $query;
+        };
+
+        $products = $baseQuery()
+            ->select(
+                'product_code',
+                'product_description',
+                DB::raw('SUM(quantity) as total_qty'),
+                DB::raw('SUM(total_sales / COALESCE(NULLIF(exchange_rate, 0), 1)) as total_sales_usd'),
+                DB::raw('COUNT(DISTINCT client_code) as clients_count'),
+                DB::raw('MAX(report_date) as last_date')
+            )
+            ->groupBy('product_code', 'product_description')
+            ->orderBy('total_sales_usd', 'desc')
+            ->paginate(50)
+            ->withQueryString();
+
+        $totals = $baseQuery()
+            ->selectRaw('COUNT(DISTINCT product_code, product_description) as products_count')
+            ->selectRaw('SUM(quantity) as total_qty')
+            ->selectRaw('SUM(total_sales / COALESCE(NULLIF(exchange_rate, 0), 1)) as total_sales_usd')
+            ->first();
+
+        $availableDates = Sale::select('report_date')
+            ->distinct()
+            ->orderBy('report_date', 'desc')
+            ->pluck('report_date');
+
+        $months = $availableDates->map(function ($date) {
+            $carbon = Carbon::parse($date);
+            return [
+                'val' => $carbon->format('Y-m-d'),
+                'label' => $this->getSpanishMonthName($carbon->month) . ' ' . $carbon->year,
+            ];
+        });
+
+        return view('products', [
+            'products' => $products,
+            'totals' => $totals,
+            'months' => $months,
+            'selectedMonthVal' => $request->input('month'),
+            'search' => $request->input('search'),
+        ]);
+    }
+
+    /**
      * List unique clients (grouped from sales) for the client management module.
      */
     public function clientsIndex(Request $request)
