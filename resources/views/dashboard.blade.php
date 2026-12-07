@@ -304,6 +304,14 @@
                                 </svg>
                                 <span>Excel</span>
                             </a>
+                            <button type="button" onclick="openProductsFullModal()"
+                                class="text-xs font-semibold px-2.5 py-1.5 bg-purple-600/20 hover:bg-purple-600/40 text-purple-300 rounded-lg transition-all flex items-center space-x-1 border border-purple-500/30"
+                                title="Ver todos los productos en pantalla completa">
+                                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+                                </svg>
+                                <span>Pantalla completa</span>
+                            </button>
                         </div>
                     </div>
                     <div class="h-96 w-full relative">
@@ -319,6 +327,29 @@
                     </div>
                     <div class="h-96 w-full relative">
                         <canvas id="clientsBarChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Products Fullscreen Modal -->
+            <div id="products-full-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true">
+                <div onclick="toggleModal('products-full-modal')" class="fixed inset-0 bg-[#070510]/90 backdrop-blur-sm transition-opacity" aria-hidden="true"></div>
+                <div class="relative h-full w-full p-4 sm:p-8 flex flex-col">
+                    <div class="glass-card rounded-2xl flex-1 flex flex-col overflow-hidden min-h-0">
+                        <div class="flex items-center justify-between px-6 py-4 border-b border-white/5 shrink-0">
+                            <div>
+                                <h3 class="text-lg font-bold text-white">Todos los Productos por Ventas</h3>
+                                <p class="text-xs text-gray-400 mt-0.5" id="products-full-count"></p>
+                            </div>
+                            <button onclick="toggleModal('products-full-modal')" class="text-gray-400 hover:text-white transition-colors" title="Cerrar">
+                                <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                            </button>
+                        </div>
+                        <div class="flex-1 min-h-0 overflow-y-auto p-6">
+                            <div id="products-full-list" class="space-y-1.5"></div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1360,6 +1391,53 @@
                         }
                     }
                 }
+            }
+        });
+
+        // 3b. Fullscreen modal con TODOS los productos (barras HTML, responsive real)
+        const allProductData = {!! json_encode($allProducts) !!};
+
+        function escHtml(s) {
+            return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        function openProductsFullModal() {
+            const modal = document.getElementById('products-full-modal');
+            const list = document.getElementById('products-full-list');
+            if (!list.dataset.built) {
+                const val = item => parseFloat(viewType === 'units' ? item.total_qty : item.total_sales);
+                const fmt = v => viewType === 'units'
+                    ? v.toLocaleString('es-VE', {maximumFractionDigits: 0}) + ' uds'
+                    : '$ ' + v.toLocaleString('es-VE', {minimumFractionDigits: 2});
+                const max = Math.max(...allProductData.map(val), 1);
+                list.innerHTML = allProductData.map((item, i) => {
+                    const v = val(item);
+                    const pct = v > 0 ? Math.max((v / max) * 100, 1.5) : 0;
+                    const name = item.product_description || 'Sin descripción';
+                    return `<div class="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
+                        <div class="w-full sm:w-64 shrink-0 text-left sm:text-right">
+                            <div class="text-xs text-gray-200 truncate" title="${escHtml(name)}">${escHtml(name)}</div>
+                            <div class="text-[10px] text-gray-500 truncate">${escHtml(item.product_code || '')}</div>
+                        </div>
+                        <div class="flex items-center gap-3 flex-1 min-w-0">
+                            <div class="flex-1 h-5 bg-white/5 rounded-md overflow-hidden min-w-8">
+                                <div class="h-full rounded-md bg-gradient-to-r from-emerald-500/40 to-emerald-400" style="width:${pct}%"></div>
+                            </div>
+                            <div class="shrink-0 whitespace-nowrap text-right text-xs font-semibold text-emerald-300 tabular-nums">${fmt(v)}</div>
+                        </div>
+                    </div>`;
+                }).join('');
+                list.dataset.built = '1';
+                document.getElementById('products-full-count').textContent = allProductData.length + ' productos';
+            }
+            if (modal.classList.contains('hidden')) {
+                toggleModal('products-full-modal');
+            }
+        }
+
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape' && !document.getElementById('products-full-modal').classList.contains('hidden')) {
+                toggleModal('products-full-modal');
             }
         });
 

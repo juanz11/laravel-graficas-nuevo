@@ -156,7 +156,7 @@ class SaleController extends Controller
                   ->orWhere('product_description', 'like', '%' . $selectedProduct . '%');
             });
         }
-        $salesByProduct = $this->clusterProducts(
+        $allProducts = $this->clusterProducts(
             $productQuery
                 ->select('product_code', 'product_description')
                 ->selectRaw('SUM(' . Sale::signedAmountSql('total_sales') . ' / COALESCE(NULLIF(exchange_rate, 0), 1)) as usd')
@@ -167,8 +167,8 @@ class SaleController extends Controller
                 ->get()
         )
             ->sortByDesc($viewType === 'units' ? 'total_qty' : 'total_sales')
-            ->take(15)
             ->values();
+        $salesByProduct = $allProducts->take(15)->values();
 
         // Separate query for Costo Promedio chart — always ordered by total_sales, independent of viewType
         $avgCostProductQuery = Sale::query();
@@ -391,6 +391,7 @@ class SaleController extends Controller
             'salesByClass' => $salesByClass,
             'salesByClient' => $salesByClient,
             'salesByProduct' => $salesByProduct,
+            'allProducts' => $allProducts,
             'salesByProductForAvgCost' => $salesByProductForAvgCost,
             'monthlyTrend' => $monthlyTrend,
             'availableYears' => $availableYears,
