@@ -49,8 +49,29 @@ class SaleController extends Controller
         // 3. Obtener filtros
         $selectedClient = $request->input('client');
         $selectedClass = $request->input('class');
-        $selectedProduct = $request->input('product');
+        // Selección múltiple: product[] llega como array; cada valor puede ser un
+        // código o "code1,code2" (cluster de variantes). También acepta el texto
+        // libre legacy (?product=FOMESIT) que matchea por descripción.
+        $selectedProducts = array_values(array_filter((array) $request->input('product', []), fn ($v) => trim((string) $v) !== ''));
+        $selectedProductCodes = collect($selectedProducts)
+            ->flatMap(fn ($v) => explode(',', (string) $v))
+            ->map(fn ($v) => trim($v))->filter()->unique()->values()->all();
+        $selectedProduct = $selectedProducts[0] ?? null;
         $viewType = $request->input('view_type', 'units'); // 'units' or 'sales'
+
+        $applyProductFilter = function ($q) use ($selectedProductCodes, $selectedProducts) {
+            if (! $selectedProductCodes && ! $selectedProducts) {
+                return;
+            }
+            $q->where(function ($w) use ($selectedProductCodes, $selectedProducts) {
+                if ($selectedProductCodes) {
+                    $w->whereIn('product_code', $selectedProductCodes);
+                }
+                foreach ($selectedProducts as $p) {
+                    $w->orWhere('product_description', 'like', '%' . $p . '%');
+                }
+            });
+        };
 
         // 4. Consultar los datos filtrados por mes y filtros adicionales
         $query = Sale::query();
@@ -64,12 +85,7 @@ class SaleController extends Controller
             $query->where('client_class', $selectedClass);
         }
 
-        if ($selectedProduct) {
-            $query->where(function ($q) use ($selectedProduct) {
-                $q->where('product_code', 'like', '%' . $selectedProduct . '%')
-                  ->orWhere('product_description', 'like', '%' . $selectedProduct . '%');
-            });
-        }
+        $applyProductFilter($query);
 
         // Include all products including discounts: they subtract from sales totals
         // but are excluded from unit counts (see Sale::is_discount)
@@ -150,12 +166,7 @@ class SaleController extends Controller
         if ($selectedClass) {
             $productQuery->where('client_class', $selectedClass);
         }
-        if ($selectedProduct) {
-            $productQuery->where(function ($q) use ($selectedProduct) {
-                $q->where('product_code', 'like', '%' . $selectedProduct . '%')
-                  ->orWhere('product_description', 'like', '%' . $selectedProduct . '%');
-            });
-        }
+        $applyProductFilter($productQuery);
         $allProducts = $this->clusterProducts(
             $productQuery
                 ->select('product_code', 'product_description')
@@ -179,12 +190,7 @@ class SaleController extends Controller
         if ($selectedClass) {
             $avgCostProductQuery->where('client_class', $selectedClass);
         }
-        if ($selectedProduct) {
-            $avgCostProductQuery->where(function ($q) use ($selectedProduct) {
-                $q->where('product_code', 'like', '%' . $selectedProduct . '%')
-                  ->orWhere('product_description', 'like', '%' . $selectedProduct . '%');
-            });
-        }
+        $applyProductFilter($avgCostProductQuery);
         $salesByProductForAvgCost = $this->clusterProducts(
             $avgCostProductQuery
                 ->select('product_code', 'product_description')
@@ -216,12 +222,7 @@ class SaleController extends Controller
         if ($selectedClass) {
             $trendQuery->where('client_class', $selectedClass);
         }
-        if ($selectedProduct) {
-            $trendQuery->where(function ($q) use ($selectedProduct) {
-                $q->where('product_code', 'like', '%' . $selectedProduct . '%')
-                  ->orWhere('product_description', 'like', '%' . $selectedProduct . '%');
-            });
-        }
+        $applyProductFilter($trendQuery);
         $monthlyTrend = $trendQuery->groupBy('month_date')
             ->orderBy('month_date', 'asc')
             ->get()
@@ -262,15 +263,18 @@ class SaleController extends Controller
             : null;
 
         // Producto propio de la comparación; si no se indica, hereda el filtro global
-        $compareProduct = trim((string) $request->input('compare_product', '')) ?: $selectedProduct;
+        $compareProduct = trim((string) $request->input('compare_product', ''));
 
-        // Si es el código exacto de un producto, mostrar su descripción en la vista
-        $compareProductLabel = $compareProduct;
+        // Etiqueta: descripción si es un solo producto, "N productos" si son varios
+        $compareProductCodes = array_values(array_filter(array_map('trim', explode(',', $compareProduct))));
+        $compareProductLabel = null;
         if ($compareProduct) {
-            $desc = Sale::where('product_code', $compareProduct)->value('product_description');
-            if ($desc) {
-                $compareProductLabel = $desc;
-            }
+            $compareProductLabel = Sale::where('product_code', $compareProductCodes[0] ?? $compareProduct)->value('product_description') ?: $compareProduct;
+        } elseif (count($selectedProducts) === 1) {
+            $firstCode = $selectedProductCodes[0] ?? $selectedProducts[0];
+            $compareProductLabel = Sale::where('product_code', $firstCode)->value('product_description') ?: $selectedProducts[0];
+        } elseif (count($selectedProducts) > 1) {
+            $compareProductLabel = count($selectedProducts) . ' productos';
         }
 
         $yearComparison = null;
@@ -293,10 +297,14 @@ class SaleController extends Controller
                 $yearQuery->where('client_class', $selectedClass);
             }
             if ($compareProduct) {
-                $yearQuery->where(function ($q) use ($compareProduct) {
-                    $q->where('product_code', 'like', '%' . $compareProduct . '%')
-                      ->orWhere('product_description', 'like', '%' . $compareProduct . '%');
+                $yearQuery->where(function ($q) use ($compareProduct, $compareProductCodes) {
+                    if ($compareProductCodes) {
+                        $q->whereIn('product_code', $compareProductCodes);
+                    }
+                    $q->orWhere('product_description', 'like', '%' . $compareProduct . '%');
                 });
+            } else {
+                $applyProductFilter($yearQuery);
             }
 
             $byMonth = $yearQuery->groupBy('y', 'm')->get()
@@ -332,7 +340,7 @@ class SaleController extends Controller
                 'year_a' => $yearA,
                 'year_b' => $yearB,
                 'year_c' => $yearC,
-                'product' => $compareProduct,
+                'product' => $compareProductLabel,
                 'product_label' => $compareProductLabel,
                 'years' => $series,
                 'a' => ['units' => $series[0]['units'], 'sales' => $series[0]['sales']],
@@ -386,6 +394,8 @@ class SaleController extends Controller
             'selectedClient' => $selectedClient,
             'selectedClass' => $selectedClass,
             'selectedProduct' => $selectedProduct,
+            'selectedProducts' => $selectedProducts,
+            'selectedProductCodes' => $selectedProductCodes,
             'viewType' => $viewType,
             'kpis' => $kpis,
             'salesByClass' => $salesByClass,
@@ -398,10 +408,15 @@ class SaleController extends Controller
             'yearComparison' => $yearComparison,
             'clientsList' => $clientsList,
             'classesList' => $classesList,
-            'productsList' => Sale::select('product_code', 'product_description')
-                ->distinct()
-                ->orderBy('product_description')
-                ->get(),
+            'productsList' => $this->clusterProducts(
+                Sale::select('product_code', 'product_description')
+                    ->selectRaw('NULL as client_code')
+                    ->selectRaw('0 as qty')
+                    ->selectRaw('0 as usd')
+                    ->selectRaw('NULL as last_date')
+                    ->groupBy('product_code', 'product_description')
+                    ->get()
+            )->sortBy('product_description', SORT_NATURAL | SORT_FLAG_CASE)->values(),
             'summary' => $summary,
             'hasData' => $sales->isNotEmpty(),
         ]);
@@ -1155,7 +1170,10 @@ class SaleController extends Controller
 
         $selectedClient = $request->input('client');
         $selectedClass = $request->input('class');
-        $selectedProduct = $request->input('product');
+        $selectedProducts = array_values(array_filter((array) $request->input('product', []), fn ($v) => trim((string) $v) !== ''));
+        $selectedProductCodes = collect($selectedProducts)
+            ->flatMap(fn ($v) => explode(',', (string) $v))
+            ->map(fn ($v) => trim($v))->filter()->unique()->values()->all();
 
         $query = Sale::query();
         $this->applyPeriodFilter($query, $selectedMonthVal, $selectedYearOnly);
@@ -1166,10 +1184,14 @@ class SaleController extends Controller
         if ($selectedClass) {
             $query->where('client_class', $selectedClass);
         }
-        if ($selectedProduct) {
-            $query->where(function ($q) use ($selectedProduct) {
-                $q->where('product_code', 'like', '%' . $selectedProduct . '%')
-                  ->orWhere('product_description', 'like', '%' . $selectedProduct . '%');
+        if ($selectedProductCodes || $selectedProducts) {
+            $query->where(function ($q) use ($selectedProductCodes, $selectedProducts) {
+                if ($selectedProductCodes) {
+                    $q->whereIn('product_code', $selectedProductCodes);
+                }
+                foreach ($selectedProducts as $p) {
+                    $q->orWhere('product_description', 'like', '%' . $p . '%');
+                }
             });
         }
 
@@ -2063,6 +2085,7 @@ class SaleController extends Controller
             return (object) [
                 'product_code' => $pairs[$best]['code'],
                 'product_description' => $pairs[$best]['desc'],
+                'codes' => array_values(array_unique(array_map(fn ($k) => $pairs[$k]['code'], $keys))),
                 'total_qty' => array_sum(array_map(fn ($k) => $pairs[$k]['qty'], $keys)),
                 'total_sales' => $usd,
                 'total_sales_usd' => $usd,

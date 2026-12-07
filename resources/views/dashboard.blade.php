@@ -94,7 +94,7 @@
         @endif
 
         <!-- If No Data is Available -->
-        @if (!$hasData && !$selectedMonthVal && !$selectedYearOnly && !$selectedClient && !$selectedClass && !$selectedProduct)
+        @if (!$hasData && !$selectedMonthVal && !$selectedYearOnly && !$selectedClient && !$selectedClass && empty($selectedProducts))
             <div class="glass-card rounded-3xl p-8 sm:p-16 text-center max-w-2xl mx-auto my-12 shadow-2xl relative overflow-hidden">
                 <div class="absolute -top-24 -left-24 w-48 h-48 rounded-full bg-purple-600/10 blur-[60px]"></div>
                 <div class="absolute -bottom-24 -right-24 w-48 h-48 rounded-full bg-indigo-600/10 blur-[60px]"></div>
@@ -188,11 +188,38 @@
                             </select>
                         </div>
                         
-                        <!-- Product Filter -->
-                        <div class="relative">
-                            <label for="product-input" class="sr-only">Buscar Producto</label>
-                            <input type="text" id="product-input" name="product" value="{{ $selectedProduct ?? '' }}" placeholder="Buscar producto..."
-                                class="w-full sm:w-56 bg-white/5 border border-white/15 hover:border-white/20 rounded-xl px-4 py-3 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500/40 transition-all">
+                        <!-- Product Filter (selección múltiple) -->
+                        <div class="relative" id="product-filter-wrap">
+                            <label for="product-toggle" class="sr-only">Seleccionar Productos</label>
+                            <button type="button" id="product-toggle" onclick="toggleProductDropdown(event)"
+                                class="w-full sm:w-56 bg-white/5 border border-white/15 hover:border-white/20 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/40 transition-all flex items-center justify-between gap-2 cursor-pointer">
+                                <span id="product-filter-label" class="truncate text-left {{ count($selectedProducts ?? []) ? 'text-purple-300 font-semibold' : 'text-gray-400' }}">
+                                    {{ count($selectedProducts ?? []) ? count($selectedProducts) . ' producto' . (count($selectedProducts) > 1 ? 's' : '') : 'Todos los productos' }}
+                                </span>
+                                <svg class="w-4 h-4 text-gray-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                </svg>
+                            </button>
+                            <div id="product-dropdown" class="hidden absolute right-0 top-full mt-2 w-80 max-w-[92vw] bg-[#0c0a18] border border-white/10 rounded-xl shadow-2xl z-40">
+                                <div class="p-2 border-b border-white/5">
+                                    <input type="text" id="product-search" placeholder="Buscar producto..." oninput="filterProductOptions()"
+                                        class="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-purple-500/40">
+                                </div>
+                                <div class="max-h-64 overflow-y-auto p-1.5" id="product-options">
+                                    @foreach ($productsList as $prod)
+                                        <label class="product-option flex items-start gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 cursor-pointer">
+                                            <input type="checkbox" name="product[]" value="{{ implode(',', $prod->codes ?? [$prod->product_code]) }}"
+                                                {{ in_array(implode(',', $prod->codes ?? [$prod->product_code]), $selectedProducts ?? []) ? 'checked' : '' }}
+                                                onchange="updateProductFilterLabel()"
+                                                class="mt-0.5 w-3.5 h-3.5 rounded border-white/20 accent-purple-500 shrink-0 cursor-pointer">
+                                            <span class="text-xs text-gray-200 leading-tight min-w-0">
+                                                <span class="block truncate">{{ $prod->product_description ?: 'Sin descripción' }}</span>
+                                                <span class="block text-[10px] text-gray-500 font-mono">{{ $prod->product_code }}{{ ($prod->variants ?? 1) > 1 ? ' · ' . $prod->variants . ' variantes' : '' }}</span>
+                                            </span>
+                                        </label>
+                                    @endforeach
+                                </div>
+                            </div>
                         </div>
                         
                         <!-- Apply Filter Button -->
@@ -201,7 +228,7 @@
                         </button>
                         
                         <!-- Clear Filters Button -->
-                        @if ($selectedClient || $selectedClass || $selectedProduct)
+                        @if ($selectedClient || $selectedClass || !empty($selectedProducts))
                         <a href="{{ route('dashboard', array_filter(['filter_month' => $filterMonth, 'filter_year' => $filterYear])) }}" class="px-6 py-3 bg-white/5 hover:bg-white/10 text-white text-sm font-semibold rounded-xl transition-all text-center">
                             Limpiar
                         </a>
@@ -391,9 +418,9 @@
                         @if ($selectedClass)
                             <input type="hidden" name="class" value="{{ $selectedClass }}">
                         @endif
-                        @if ($selectedProduct)
-                            <input type="hidden" name="product" value="{{ $selectedProduct }}">
-                        @endif
+                        @foreach ($selectedProducts ?? [] as $selProd)
+                            <input type="hidden" name="product[]" value="{{ $selProd }}">
+                        @endforeach
                         <label for="compare-year" class="text-xs text-gray-400 font-semibold">Comparar con:</label>
                         <select id="compare-year" name="compare_year" onchange="this.form.submit()"
                             style="background-color: #0c0a18; color: #fff;"
@@ -423,7 +450,8 @@
                             class="max-w-[220px] bg-white/5 border border-white/15 hover:border-white/20 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/40 cursor-pointer transition-all">
                             <option value="" style="background-color: #0c0a18; color: #fff;">Todos los productos</option>
                             @foreach ($productsList as $prod)
-                                <option value="{{ $prod->product_code }}" {{ request('compare_product', '') === $prod->product_code ? 'selected' : '' }} style="background-color: #0c0a18; color: #fff;">
+                                @php $prodCodes = implode(',', $prod->codes ?? [$prod->product_code]); @endphp
+                                <option value="{{ $prodCodes }}" {{ request('compare_product', '') === $prodCodes ? 'selected' : '' }} style="background-color: #0c0a18; color: #fff;">
                                     {{ \Illuminate\Support\Str::limit($prod->product_description, 40) }}
                                 </option>
                             @endforeach
@@ -887,6 +915,36 @@
             document.getElementById('update-rate-input').value = value.toFixed(2);
             document.getElementById('update-rate-form').submit();
         }
+
+        // Dropdown de selección múltiple de productos
+        function toggleProductDropdown(e) {
+            e.stopPropagation();
+            document.getElementById('product-dropdown').classList.toggle('hidden');
+        }
+
+        function filterProductOptions() {
+            const term = document.getElementById('product-search').value.toLowerCase();
+            document.querySelectorAll('#product-options .product-option').forEach(opt => {
+                opt.style.display = opt.textContent.toLowerCase().includes(term) ? '' : 'none';
+            });
+        }
+
+        function updateProductFilterLabel() {
+            const n = document.querySelectorAll('#product-options input[type=checkbox]:checked').length;
+            const label = document.getElementById('product-filter-label');
+            label.textContent = n ? n + ' producto' + (n > 1 ? 's' : '') : 'Todos los productos';
+            label.classList.toggle('text-purple-300', n > 0);
+            label.classList.toggle('font-semibold', n > 0);
+            label.classList.toggle('text-gray-400', n === 0);
+        }
+
+        document.addEventListener('click', function (e) {
+            const wrap = document.getElementById('product-filter-wrap');
+            const dd = document.getElementById('product-dropdown');
+            if (wrap && dd && !dd.classList.contains('hidden') && !wrap.contains(e.target)) {
+                dd.classList.add('hidden');
+            }
+        });
 
         // Modal Toggler
         function toggleModal(modalId) {
