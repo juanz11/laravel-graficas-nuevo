@@ -114,15 +114,21 @@ class SaleController extends Controller
         $salesByClient = $sales->groupBy('client_code')->map(function ($clientSales) use ($viewType) {
             $first = $clientSales->first();
 
-            $groupedItems = $clientSales->groupBy('product_code')->map(function ($productSales) {
-                $firstProd = $productSales->first();
-                return (object)[
-                    'product_code' => $firstProd->product_code,
-                    'product_description' => $firstProd->product_description,
-                    'quantity' => $productSales->reject(fn($s) => $s->is_discount)->sum('quantity'),
-                    'total_sales' => $productSales->sum(fn($s) => $s->signedAmount('total_sales') / ((float) $s->exchange_rate ?: 1)),
-                ];
-            })->filter(fn($item) => $item->quantity > 0)
+            $groupedItems = $this->clusterProducts($clientSales->map(fn ($s) => (object) [
+                'product_code' => $s->product_code,
+                'product_description' => $s->product_description,
+                'client_code' => $s->client_code,
+                'qty' => $s->is_discount ? 0 : $s->quantity,
+                'usd' => $s->signedAmount('total_sales') / ((float) $s->exchange_rate ?: 1),
+                'last_date' => $s->report_date,
+            ]))
+                ->map(fn ($p) => (object) [
+                    'product_code' => $p->product_code,
+                    'product_description' => $p->product_description,
+                    'quantity' => $p->total_qty,
+                    'total_sales' => $p->total_sales,
+                ])
+                ->filter(fn($item) => $item->quantity > 0)
                 ->sortByDesc($viewType === 'units' ? 'quantity' : 'total_sales')->values();
 
             return [
@@ -150,12 +156,19 @@ class SaleController extends Controller
                   ->orWhere('product_description', 'like', '%' . $selectedProduct . '%');
             });
         }
-        $salesByProduct = $productQuery
-            ->select('product_code', 'product_description', DB::raw('SUM(' . Sale::signedAmountSql('total_sales') . ' / COALESCE(NULLIF(exchange_rate, 0), 1)) as total_sales'), DB::raw('SUM(' . Sale::unitsExcludingDiscountsSql() . ') as total_qty'))
-            ->groupBy('product_code', 'product_description')
-            ->orderBy($viewType === 'units' ? 'total_qty' : 'total_sales', 'desc')
-            ->limit(15)
-            ->get();
+        $salesByProduct = $this->clusterProducts(
+            $productQuery
+                ->select('product_code', 'product_description')
+                ->selectRaw('SUM(' . Sale::signedAmountSql('total_sales') . ' / COALESCE(NULLIF(exchange_rate, 0), 1)) as usd')
+                ->selectRaw('SUM(' . Sale::unitsExcludingDiscountsSql() . ') as qty')
+                ->selectRaw('NULL as client_code')
+                ->selectRaw('MAX(report_date) as last_date')
+                ->groupBy('product_code', 'product_description')
+                ->get()
+        )
+            ->sortByDesc($viewType === 'units' ? 'total_qty' : 'total_sales')
+            ->take(15)
+            ->values();
 
         // Separate query for Costo Promedio chart — always ordered by total_sales, independent of viewType
         $avgCostProductQuery = Sale::query();
@@ -172,12 +185,19 @@ class SaleController extends Controller
                   ->orWhere('product_description', 'like', '%' . $selectedProduct . '%');
             });
         }
-        $salesByProductForAvgCost = $avgCostProductQuery
-            ->select('product_code', 'product_description', DB::raw('SUM(' . Sale::signedAmountSql('total_sales') . ' / COALESCE(NULLIF(exchange_rate, 0), 1)) as total_sales'), DB::raw('SUM(' . Sale::unitsExcludingDiscountsSql() . ') as total_qty'))
-            ->groupBy('product_code', 'product_description')
-            ->having(DB::raw('SUM(' . Sale::unitsExcludingDiscountsSql() . ')'), '>', 0)
-            ->orderBy('total_qty', 'desc')
-            ->get();
+        $salesByProductForAvgCost = $this->clusterProducts(
+            $avgCostProductQuery
+                ->select('product_code', 'product_description')
+                ->selectRaw('SUM(' . Sale::signedAmountSql('total_sales') . ' / COALESCE(NULLIF(exchange_rate, 0), 1)) as usd')
+                ->selectRaw('SUM(' . Sale::unitsExcludingDiscountsSql() . ') as qty')
+                ->selectRaw('NULL as client_code')
+                ->selectRaw('MAX(report_date) as last_date')
+                ->groupBy('product_code', 'product_description')
+                ->get()
+        )
+            ->filter(fn ($p) => $p->total_qty > 0)
+            ->sortByDesc('total_qty')
+            ->values();
 
         // 9. Calcular tendencia mensual de ventas para el gráfico de línea (respetando filtros de cliente, clase y producto si existen)
         $monthDateFormat = DB::connection()->getDriverName() === 'sqlite'
@@ -1945,6 +1965,113 @@ class SaleController extends Controller
         return view('discounts', compact('sales', 'months', 'clients', 'products', 'selectedMonthVal', 'selectedClient', 'search'));
     }
 
+    private function normalizeProductCode(?string $code): string
+    {
+        return ltrim((string) $code, '0');
+    }
+
+    private function normalizeProductDescription(?string $description): string
+    {
+        return (string) preg_replace('/[^A-Z0-9]/u', '', mb_strtoupper((string) $description));
+    }
+
+    /**
+     * Cluster product variants: pairs sharing a normalized code OR a
+     * normalized description merge into one product (transitively, so a
+     * chain code→desc→code also unifies). Expects row objects with:
+     * product_code, product_description, client_code, qty, usd, last_date.
+     * Returns objects: product_code, product_description, total_qty,
+     * total_sales, total_sales_usd, clients_count, last_date, variants.
+     */
+    private function clusterProducts($rows): \Illuminate\Support\Collection
+    {
+        $pairs = [];
+        $byCode = [];
+        $byDesc = [];
+
+        foreach ($rows as $r) {
+            $key = (string) $r->product_code . '|' . (string) $r->product_description;
+            if (! isset($pairs[$key])) {
+                $pairs[$key] = [
+                    'code' => $r->product_code,
+                    'desc' => $r->product_description,
+                    'qty' => 0.0,
+                    'usd' => 0.0,
+                    'clients' => [],
+                    'last' => null,
+                ];
+            }
+            $pairs[$key]['qty'] += (float) $r->qty;
+            $pairs[$key]['usd'] += (float) $r->usd;
+            if ($r->client_code !== null && $r->client_code !== '') {
+                $pairs[$key]['clients'][$r->client_code] = true;
+            }
+            if ($r->last_date && ($pairs[$key]['last'] === null || $pairs[$key]['last'] > $pairs[$key]['last'])) {
+                $pairs[$key]['last'] = $r->last_date;
+            }
+            $nc = $this->normalizeProductCode($r->product_code);
+            if ($nc !== '') {
+                $byCode[$nc][] = $key;
+            }
+            $nd = $this->normalizeProductDescription($r->product_description);
+            if ($nd !== '') {
+                $byDesc[$nd][] = $key;
+            }
+        }
+
+        // Union-Find sobre los pares (code|desc)
+        $parent = array_fill_keys(array_keys($pairs), null);
+        $find = function ($k) use (&$parent, &$find) {
+            if ($parent[$k] === null) {
+                return $k;
+            }
+            return $parent[$k] = $find($parent[$k]);
+        };
+        $union = function ($a, $b) use (&$parent, &$find) {
+            $ra = $find($a);
+            $rb = $find($b);
+            if ($ra !== $rb) {
+                $parent[$rb] = $ra;
+            }
+        };
+        foreach (array_merge(array_values($byCode), array_values($byDesc)) as $keys) {
+            $keys = array_values(array_unique($keys));
+            for ($i = 1; $i < count($keys); $i++) {
+                $union($keys[0], $keys[$i]);
+            }
+        }
+
+        $clusters = [];
+        foreach ($pairs as $key => $_) {
+            $clusters[$find($key)][] = $key;
+        }
+
+        return collect($clusters)->map(function ($keys) use ($pairs) {
+            // Representante: la variante con mayores ventas
+            $best = collect($keys)->sortByDesc(fn ($k) => $pairs[$k]['usd'])->first();
+            $clients = [];
+            $last = null;
+            foreach ($keys as $k) {
+                $clients += $pairs[$k]['clients'];
+                if ($pairs[$k]['last'] && ($last === null || $pairs[$k]['last'] > $last)) {
+                    $last = $pairs[$k]['last'];
+                }
+            }
+            $usd = array_sum(array_map(fn ($k) => $pairs[$k]['usd'], $keys));
+
+            return (object) [
+                'product_code' => $pairs[$best]['code'],
+                'product_description' => $pairs[$best]['desc'],
+                'total_qty' => array_sum(array_map(fn ($k) => $pairs[$k]['qty'], $keys)),
+                'total_sales' => $usd,
+                'total_sales_usd' => $usd,
+                'clients_count' => count($clients),
+                'last_date' => $last,
+                'variants' => count($keys),
+            ];
+        })->values();
+    }
+
     /**
      * Product catalog: unique products from sales, excluding discount
      * rows entirely (keywords, negative quantities/amounts).
@@ -1985,26 +2112,38 @@ class SaleController extends Controller
         $sort = array_key_exists($sort, $sortMap) ? $sort : 'sales';
         $direction = strtolower($request->input('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
 
-        $products = $baseQuery()
-            ->select(
-                'product_code',
-                'product_description',
-                DB::raw('SUM(quantity) as total_qty'),
-                DB::raw('SUM(total_sales / COALESCE(NULLIF(exchange_rate, 0), 1)) as total_sales_usd'),
-                DB::raw('COUNT(DISTINCT client_code) as clients_count'),
-                DB::raw('MAX(report_date) as last_date')
-            )
-            ->groupBy('product_code', 'product_description')
-            ->orderBy($sortMap[$sort], $direction)
-            ->orderBy('product_description')
-            ->paginate(50)
-            ->withQueryString();
+        // Filas por par (código|descripción) + cliente, luego se unen las
+        // variantes del mismo producto con clusterProducts()
+        $rows = $baseQuery()
+            ->select('product_code', 'product_description', 'client_code')
+            ->selectRaw('SUM(quantity) as qty')
+            ->selectRaw('SUM(total_sales / COALESCE(NULLIF(exchange_rate, 0), 1)) as usd')
+            ->selectRaw('MAX(report_date) as last_date')
+            ->groupBy('product_code', 'product_description', 'client_code')
+            ->get();
 
-        $totals = $baseQuery()
-            ->selectRaw('COUNT(DISTINCT product_code, product_description) as products_count')
-            ->selectRaw('SUM(quantity) as total_qty')
-            ->selectRaw('SUM(total_sales / COALESCE(NULLIF(exchange_rate, 0), 1)) as total_sales_usd')
-            ->first();
+        $clustered = $this->clusterProducts($rows);
+
+        $clustered = $direction === 'asc'
+            ? $clustered->sortBy($sortMap[$sort], SORT_NATURAL | SORT_FLAG_CASE)->values()
+            : $clustered->sortByDesc($sortMap[$sort], SORT_NATURAL | SORT_FLAG_CASE)->values();
+
+        $totals = (object) [
+            'products_count' => $clustered->count(),
+            'total_qty' => $clustered->sum('total_qty'),
+            'total_sales_usd' => $clustered->sum('total_sales_usd'),
+        ];
+
+        // Paginación manual sobre la colección ya agrupada
+        $perPage = 50;
+        $page = \Illuminate\Pagination\Paginator::resolveCurrentPage();
+        $products = new \Illuminate\Pagination\LengthAwarePaginator(
+            $clustered->forPage($page, $perPage)->values(),
+            $clustered->count(),
+            $perPage,
+            $page,
+            ['path' => $request->url(), 'query' => $request->query()]
+        );
 
         $availableDates = Sale::select('report_date')
             ->distinct()
