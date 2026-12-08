@@ -409,7 +409,8 @@ class SaleController extends Controller
             'clientsList' => $clientsList,
             'classesList' => $classesList,
             'productsList' => $this->clusterProducts(
-                Sale::select('product_code', 'product_description')
+                Sale::whereRaw('NOT (' . Sale::discountConditionsSql() . ')')
+                    ->select('product_code', 'product_description')
                     ->selectRaw('NULL as client_code')
                     ->selectRaw('0 as qty')
                     ->selectRaw('0 as usd')
