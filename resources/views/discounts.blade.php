@@ -526,43 +526,67 @@
             return true;
         }
 
-        // Bulk selection
+        // Bulk selection (persisted in sessionStorage across pagination)
+        const BULK_KEY = 'bulkDeleteDiscountIds';
+
+        function getBulkIds() {
+            try { return new Set(JSON.parse(sessionStorage.getItem(BULK_KEY) || '[]')); }
+            catch (e) { return new Set(); }
+        }
+
+        function saveBulkIds(ids) {
+            sessionStorage.setItem(BULK_KEY, JSON.stringify([...ids]));
+        }
+
         function toggleCheckAll(master) {
             document.querySelectorAll('.discount-check').forEach(c => c.checked = master.checked);
             updateBulkToolbar();
         }
 
         function updateBulkToolbar() {
-            const checked = document.querySelectorAll('.discount-check:checked');
-            const total = document.querySelectorAll('.discount-check');
+            const ids = getBulkIds();
+            document.querySelectorAll('.discount-check').forEach(c => {
+                c.checked ? ids.add(c.value) : ids.delete(c.value);
+            });
+            saveBulkIds(ids);
+            const checks = document.querySelectorAll('.discount-check');
+            const pageChecked = document.querySelectorAll('.discount-check:checked');
             const master = document.getElementById('check-all');
-            master.checked = total.length > 0 && checked.length === total.length;
-            master.indeterminate = checked.length > 0 && checked.length < total.length;
-            document.getElementById('bulk-count').textContent = checked.length;
-            document.getElementById('bulk-toolbar').classList.toggle('hidden', checked.length === 0);
+            master.checked = checks.length > 0 && pageChecked.length === checks.length;
+            master.indeterminate = pageChecked.length > 0 && pageChecked.length < checks.length;
+            document.getElementById('bulk-count').textContent = ids.size;
+            document.getElementById('bulk-toolbar').classList.toggle('hidden', ids.size === 0);
         }
 
         function clearBulkSelection() {
             document.querySelectorAll('.discount-check').forEach(c => c.checked = false);
             document.getElementById('check-all').checked = false;
+            saveBulkIds(new Set());
             updateBulkToolbar();
         }
 
         function submitBulkDelete() {
-            const checked = [...document.querySelectorAll('.discount-check:checked')];
-            if (checked.length === 0) return;
-            if (!confirm(`¿Eliminar ${checked.length} registro(s) de forma permanente? Esta acción no se puede deshacer.`)) return;
+            const ids = getBulkIds();
+            if (ids.size === 0) return;
+            if (!confirm(`¿Eliminar ${ids.size} registro(s) de forma permanente? Esta acción no se puede deshacer.`)) return;
             const form = document.getElementById('bulk-delete-form');
             form.querySelectorAll('input[name="ids[]"]').forEach(i => i.remove());
-            checked.forEach(c => {
+            ids.forEach(id => {
                 const input = document.createElement('input');
                 input.type = 'hidden';
                 input.name = 'ids[]';
-                input.value = c.value;
+                input.value = id;
                 form.appendChild(input);
             });
+            sessionStorage.removeItem(BULK_KEY);
             form.submit();
         }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const ids = getBulkIds();
+            document.querySelectorAll('.discount-check').forEach(c => c.checked = ids.has(c.value));
+            updateBulkToolbar();
+        });
     </script>
 </body>
 </html>
