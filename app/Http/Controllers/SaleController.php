@@ -99,7 +99,7 @@ class SaleController extends Controller
             'total_sales' => $totalSalesUsd,
             'total_cost' => $sales->sum(fn($s) => $s->signedAmount('total_cost') / ((float) $s->exchange_rate ?: 1)),
             'total_utility' => $totalUtilityUsd,
-            'total_quantity' => $sales->reject(fn($s) => $s->is_discount)->sum('quantity'),
+            'total_quantity' => $sales->reject(fn($s) => Sale::isDiscountDescription($s->product_description))->sum('quantity'),
             'utility_margin' => $totalSalesUsd > 0
                 ? ($totalUtilityUsd / $totalSalesUsd) * 100
                 : 0,
@@ -134,7 +134,7 @@ class SaleController extends Controller
                 'product_code' => $s->product_code,
                 'product_description' => $s->product_description,
                 'client_code' => $s->client_code,
-                'qty' => $s->is_discount ? 0 : $s->quantity,
+                'qty' => Sale::isDiscountDescription($s->product_description) ? 0 : $s->quantity,
                 'usd' => $s->signedAmount('total_sales') / ((float) $s->exchange_rate ?: 1),
                 'last_date' => $s->report_date,
             ]))
@@ -152,7 +152,7 @@ class SaleController extends Controller
                 'name' => $first->client_name,
                 'class' => $first->client_class,
                 'total_sales' => $clientSales->sum(fn($s) => $s->signedAmount('total_sales') / ((float) $s->exchange_rate ?: 1)),
-                'total_qty' => $clientSales->reject(fn($s) => $s->is_discount)->sum('quantity'),
+                'total_qty' => $clientSales->reject(fn($s) => Sale::isDiscountDescription($s->product_description))->sum('quantity'),
                 'items' => $groupedItems
             ];
         })->sortByDesc($viewType === 'units' ? 'total_qty' : 'total_sales')->values();
@@ -409,7 +409,7 @@ class SaleController extends Controller
             'clientsList' => $clientsList,
             'classesList' => $classesList,
             'productsList' => $this->clusterProducts(
-                Sale::whereRaw('NOT (' . Sale::discountConditionsSql() . ')')
+                Sale::whereRaw('NOT (' . Sale::discountDescriptionSql() . ')')
                     ->select('product_code', 'product_description')
                     ->selectRaw('NULL as client_code')
                     ->selectRaw('0 as qty')
@@ -1196,16 +1196,20 @@ class SaleController extends Controller
             });
         }
 
-        $products = $query
-            ->select(
-                'product_code',
-                'product_description',
-                DB::raw('SUM(' . Sale::unitsExcludingDiscountsSql() . ') as total_qty')
-            )
-            ->groupBy('product_code', 'product_description')
-            ->having(DB::raw('SUM(' . Sale::unitsExcludingDiscountsSql() . ')'), '>', 0)
-            ->orderBy('total_qty', 'desc')
-            ->get();
+        // Misma agrupación por descripción que las gráficas (clusterProducts)
+        $products = $this->clusterProducts(
+            $query
+                ->select('product_code', 'product_description')
+                ->selectRaw('SUM(' . Sale::unitsExcludingDiscountsSql() . ') as qty')
+                ->selectRaw('SUM(' . Sale::signedAmountSql('total_sales') . ' / COALESCE(NULLIF(exchange_rate, 0), 1)) as usd')
+                ->selectRaw('NULL as client_code')
+                ->selectRaw('NULL as last_date')
+                ->groupBy('product_code', 'product_description')
+                ->get()
+        )
+            ->filter(fn ($p) => $p->total_qty > 0)
+            ->sortByDesc('total_qty')
+            ->values();
 
         $totalUnits = (float) $products->sum('total_qty');
 
@@ -1989,28 +1993,28 @@ class SaleController extends Controller
         return view('discounts', compact('sales', 'months', 'clients', 'products', 'selectedMonthVal', 'selectedClient', 'search'));
     }
 
-    private function normalizeProductCode(?string $code): string
-    {
-        return ltrim((string) $code, '0');
-    }
-
     private function normalizeProductDescription(?string $description): string
     {
-        return (string) preg_replace('/[^A-Z0-9]/u', '', mb_strtoupper((string) $description));
+        $d = str_replace(
+            ['Á', 'É', 'Í', 'Ó', 'Ú', 'Ü', 'Ñ'],
+            ['A', 'E', 'I', 'O', 'U', 'U', 'N'],
+            mb_strtoupper((string) $description)
+        );
+        return (string) preg_replace('/[^A-Z0-9]/u', '', $d);
     }
 
     /**
-     * Cluster product variants: pairs sharing a normalized code OR a
-     * normalized description merge into one product (transitively, so a
-     * chain code→desc→code also unifies). Expects row objects with:
-     * product_code, product_description, client_code, qty, usd, last_date.
-     * Returns objects: product_code, product_description, total_qty,
-     * total_sales, total_sales_usd, clients_count, last_date, variants.
+     * Cluster product variants: pairs sharing a normalized description
+     * merge into one product (codes are ignored on purpose so the same
+     * product sold under different barcodes unifies). Expects row objects
+     * with: product_code, product_description, client_code, qty, usd,
+     * last_date. Returns objects: product_code, product_description,
+     * total_qty, total_sales, total_sales_usd, clients_count, last_date,
+     * variants.
      */
     private function clusterProducts($rows): \Illuminate\Support\Collection
     {
         $pairs = [];
-        $byCode = [];
         $byDesc = [];
 
         foreach ($rows as $r) {
@@ -2033,10 +2037,6 @@ class SaleController extends Controller
             if ($r->last_date && ($pairs[$key]['last'] === null || $pairs[$key]['last'] > $pairs[$key]['last'])) {
                 $pairs[$key]['last'] = $r->last_date;
             }
-            $nc = $this->normalizeProductCode($r->product_code);
-            if ($nc !== '') {
-                $byCode[$nc][] = $key;
-            }
             $nd = $this->normalizeProductDescription($r->product_description);
             if ($nd !== '') {
                 $byDesc[$nd][] = $key;
@@ -2058,7 +2058,7 @@ class SaleController extends Controller
                 $parent[$rb] = $ra;
             }
         };
-        foreach (array_merge(array_values($byCode), array_values($byDesc)) as $keys) {
+        foreach (array_values($byDesc) as $keys) {
             $keys = array_values(array_unique($keys));
             for ($i = 1; $i < count($keys); $i++) {
                 $union($keys[0], $keys[$i]);
@@ -2098,12 +2098,13 @@ class SaleController extends Controller
     }
 
     /**
-     * Product catalog: unique products from sales, excluding discount
-     * rows entirely (keywords, negative quantities/amounts).
+     * Product catalog: unique products from sales. Description-keyword
+     * discount rows are excluded; negative product rows (returns) stay
+     * so their quantity/amount nets out like in the charts.
      */
     public function productsIndex(Request $request)
     {
-        $discountConditions = Sale::discountConditionsSql();
+        $discountConditions = Sale::discountDescriptionSql();
 
         $baseQuery = function () use ($request, $discountConditions) {
             $query = Sale::query()->whereRaw('NOT ' . $discountConditions);

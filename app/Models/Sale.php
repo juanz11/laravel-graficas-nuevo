@@ -11,7 +11,7 @@ class Sale extends Model
      * discount/promotional adjustment rather than a real product sale.
      * Discount rows subtract from sales totals but must not reduce unit counts.
      */
-    public const DISCOUNT_KEYWORDS = ['DESCUENTO', 'FONDO PROMOCIONAL'];
+    public const DISCOUNT_KEYWORDS = ['DESCUENTO', 'FONDO PROMOCIONAL', 'INTERCAMBIO DE DATA'];
 
     protected $fillable = [
         'report_date',
@@ -88,12 +88,27 @@ class Sale extends Model
     }
 
     /**
-     * SQL CASE expression that yields 0 for discount rows and the real
-     * quantity otherwise. Wrap in SUM() to count units without discounts.
+     * SQL boolean expression: only description-keyword discount rows
+     * (DESCUENTO / FONDO PROMOCIONAL), NOT negative product rows.
+     */
+    public static function discountDescriptionSql(): string
+    {
+        $conditions = array_map(
+            fn ($keyword) => "UPPER(product_description) LIKE '%{$keyword}%'",
+            self::DISCOUNT_KEYWORDS
+        );
+
+        return '(' . implode(' OR ', $conditions) . ')';
+    }
+
+    /**
+     * SQL CASE expression that yields 0 only for description-keyword
+     * discount rows. Negative-quantity product rows (returns) DO keep
+     * their quantity, so they subtract units like they subtract sales.
      */
     public static function unitsExcludingDiscountsSql(): string
     {
-        return 'CASE WHEN ' . self::discountConditionsSql() . ' THEN 0 ELSE quantity END';
+        return 'CASE WHEN ' . self::discountDescriptionSql() . ' THEN 0 ELSE quantity END';
     }
 
     /**
