@@ -173,11 +173,16 @@
                                     <span class="block text-[9px] text-gray-500 font-normal">{{ number_format($sale->utility_percentage, 1, ',', '.') }}% util.</span>
                                 </td>
                                 <td class="px-6 py-3.5 text-center">
-                                    @if ($sale->is_manual)
-                                        <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Manual</span>
-                                    @else
-                                        <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-purple-500/10 text-purple-400 border border-purple-500/20">Excel</span>
-                                    @endif
+                                    <div class="flex flex-col items-center gap-1">
+                                        @if ($sale->is_manual)
+                                            <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Manual</span>
+                                        @else
+                                            <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-purple-500/10 text-purple-400 border border-purple-500/20">Excel</span>
+                                        @endif
+                                        @if ($sale->is_discount)
+                                            <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">Devolución</span>
+                                        @endif
+                                    </div>
                                 </td>
                                 <td class="px-6 py-3.5 text-center whitespace-nowrap">
                                     <div class="flex items-center justify-center space-x-2">
