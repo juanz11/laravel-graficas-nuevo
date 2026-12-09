@@ -33,6 +33,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/clients/update', [SaleController::class, 'updateClient'])->name('clients.update');
     Route::get('/sales/{id}/edit', [SaleController::class, 'editJson'])->name('sales.edit-json');
     Route::post('/sales/{id}/update', [SaleController::class, 'update'])->name('sales.update');
+    Route::post('/sales/bulk-delete', [SaleController::class, 'bulkDestroy'])->name('sales.bulk-destroy');
     Route::delete('/sales/{id}', [SaleController::class, 'destroy'])->name('sales.destroy');
 
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');

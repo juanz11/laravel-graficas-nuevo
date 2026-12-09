@@ -129,10 +129,27 @@
 
         <!-- Sales Records Table -->
         <div class="glass-card rounded-2xl overflow-hidden">
+            <!-- Bulk actions toolbar -->
+            <div id="bulk-toolbar" class="hidden px-6 py-3 border-b border-white/5 bg-red-500/5 flex items-center justify-between">
+                <span class="text-xs text-red-300 font-semibold"><span id="bulk-count">0</span> seleccionado(s)</span>
+                <div class="flex items-center gap-3">
+                    <button type="button" onclick="clearBulkSelection()" class="text-xs text-gray-400 hover:text-white transition-colors">Deseleccionar</button>
+                    <button type="button" onclick="submitBulkDelete()"
+                        class="px-4 py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5">
+                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                        </svg>
+                        Eliminar seleccionados
+                    </button>
+                </div>
+            </div>
             <div class="overflow-x-auto">
                 <table class="w-full text-left border-collapse">
                     <thead>
                         <tr class="bg-white/[0.02] text-[10px] font-bold uppercase tracking-wider text-purple-400 border-b border-white/5">
+                            <th class="px-4 py-4 w-10 text-center">
+                                <input type="checkbox" id="check-all" onchange="toggleCheckAll(this)" class="w-3.5 h-3.5 rounded accent-red-500 cursor-pointer" title="Seleccionar todos">
+                            </th>
                             <th class="px-6 py-4">Mes del reporte</th>
                             <th class="px-6 py-4">Cliente</th>
                             <th class="px-6 py-4">Producto</th>
@@ -147,6 +164,9 @@
                     <tbody class="divide-y divide-white/5 text-xs text-gray-300">
                         @forelse ($sales as $sale)
                             <tr class="hover:bg-white/[0.01] transition-all">
+                                <td class="px-4 py-3.5 text-center">
+                                    <input type="checkbox" class="discount-check w-3.5 h-3.5 rounded accent-red-500 cursor-pointer" value="{{ $sale->id }}" onchange="updateBulkToolbar()">
+                                </td>
                                 <td class="px-6 py-3.5 font-medium whitespace-nowrap text-white">
                                     {{ \Carbon\Carbon::parse($sale->report_date)->format('m/Y') }}
                                 </td>
@@ -206,7 +226,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="9" class="px-6 py-8 text-center text-gray-500">
+                                <td colspan="10" class="px-6 py-8 text-center text-gray-500">
                                     No se encontraron descuentos para los filtros aplicados.
                                 </td>
                             </tr>
@@ -411,6 +431,11 @@
     </footer>
     </div>
 
+    <!-- Bulk delete form -->
+    <form id="bulk-delete-form" method="POST" action="{{ route('sales.bulk-destroy') }}" class="hidden">
+        @csrf
+    </form>
+
     <!-- JS Logic -->
     <script>
         // Modal Toggler
@@ -499,6 +524,44 @@
                 return false;
             }
             return true;
+        }
+
+        // Bulk selection
+        function toggleCheckAll(master) {
+            document.querySelectorAll('.discount-check').forEach(c => c.checked = master.checked);
+            updateBulkToolbar();
+        }
+
+        function updateBulkToolbar() {
+            const checked = document.querySelectorAll('.discount-check:checked');
+            const total = document.querySelectorAll('.discount-check');
+            const master = document.getElementById('check-all');
+            master.checked = total.length > 0 && checked.length === total.length;
+            master.indeterminate = checked.length > 0 && checked.length < total.length;
+            document.getElementById('bulk-count').textContent = checked.length;
+            document.getElementById('bulk-toolbar').classList.toggle('hidden', checked.length === 0);
+        }
+
+        function clearBulkSelection() {
+            document.querySelectorAll('.discount-check').forEach(c => c.checked = false);
+            document.getElementById('check-all').checked = false;
+            updateBulkToolbar();
+        }
+
+        function submitBulkDelete() {
+            const checked = [...document.querySelectorAll('.discount-check:checked')];
+            if (checked.length === 0) return;
+            if (!confirm(`¿Eliminar ${checked.length} registro(s) de forma permanente? Esta acción no se puede deshacer.`)) return;
+            const form = document.getElementById('bulk-delete-form');
+            form.querySelectorAll('input[name="ids[]"]').forEach(i => i.remove());
+            checked.forEach(c => {
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = 'ids[]';
+                input.value = c.value;
+                form.appendChild(input);
+            });
+            form.submit();
         }
     </script>
 </body>

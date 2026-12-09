@@ -2320,4 +2320,19 @@ class SaleController extends Controller
 
         return back()->with('success', 'El registro de venta ha sido eliminado correctamente.');
     }
+
+    /**
+     * Bulk delete: removes all sale rows whose ids were selected.
+     */
+    public function bulkDestroy(Request $request)
+    {
+        $ids = array_filter((array) $request->input('ids', []), 'is_numeric');
+        if (empty($ids)) {
+            return back()->withErrors(['ids' => 'No seleccionaste ningún registro para eliminar.']);
+        }
+
+        $deleted = Sale::whereIn('id', $ids)->delete();
+
+        return back()->with('success', "Se eliminaron {$deleted} registro(s) correctamente.");
+    }
 }
